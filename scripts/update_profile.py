@@ -18,10 +18,12 @@ from zoneinfo import ZoneInfo
 LOCAL_TIME = ZoneInfo("Asia/Shanghai")
 ROOT = Path(__file__).resolve().parents[1]
 PALETTES = {
-    "dark": {"background": "#161b22", "ink": "#c9d1d9", "key": "#ffa657",
-             "value": "#a5d6ff", "dots": "#616e7f"},
-    "light": {"background": "#f6f8fa", "ink": "#24292f", "key": "#953800",
-              "value": "#0a3069", "dots": "#c2cfde"},
+    "dark": {"background": "#161b22", "ink": "#eff4fa", "key": "#edaf7c",
+             "accent": "#ffa657", "value": "#aed6f7", "muted": "#9daebe",
+             "rule": "#404c59", "dots": "#788da3"},
+    "light": {"background": "#f6f8fa", "ink": "#1f2731", "key": "#884320",
+              "accent": "#953800", "value": "#124172", "muted": "#596879",
+              "rule": "#cad4df", "dots": "#8c9cae"},
 }
 
 
@@ -37,8 +39,7 @@ def account_age(created: date, today: date) -> str:
         months -= 1
     years, months_left = divmod(months, 12)
     days = (today - anniversary(months)).days
-    return ", ".join(f"{value} {unit}{'' if value == 1 else 's'}"
-                     for value, unit in ((years, "year"), (months_left, "month"), (days, "day")))
+    return f"{years}y {months_left}m {days}d"
 
 
 class ContributionHeadings(HTMLParser):
@@ -131,94 +132,84 @@ def render_avatar(avatar: dict, dark: bool) -> str:
     return "\n".join(output + ["</g>"])
 
 
-def field(key, value, y, x=390, end=970, value_markup=None):
-    value = str(value)
-    key_x = x + 19.2
-    dots_x = key_x + (len(key) + 2) * 9.6
-    value_x = end - len(value) * 9.6
-    if value_x < dots_x:
-        raise ValueError(f"Field does not fit in the profile card: {key}")
-    dots = "." * max(0, int((value_x - dots_x) / 9.6) - 1)
-    return (f'<text class="dots" x="{x}" y="{y}">.</text>'
-            f'<text class="key" x="{key_x}" y="{y}">{escape(key)}'
-            '<tspan class="ink">:</tspan></text>'
-            f'<text class="dots" x="{dots_x}" y="{y}">{dots}</text>'
-            f'<text class="value" x="{end}" y="{y}" text-anchor="end">'
-            f'{value_markup if value_markup is not None else escape(value)}</text>')
+def section(title: str, y: int, x: int, end: int, timestamp: str = "") -> str:
+    start = x + len(title) * 10 + 12
+    markup = f'<text class="section" x="{x}" y="{y}" font-weight="700">{escape(title)}</text>'
+    if timestamp:
+        markup += (f'<text class="muted" x="{end}" y="{y}" font-size="15" '
+                   f'text-anchor="end">{escape(timestamp)}</text>')
+        end -= len(timestamp) * 9 + 12
+    return markup + f'<path class="rule" d="M{start} {y - 6}H{end}"/>'
 
 
-def section(title, y, x=390, end=970):
-    start = x + (len(title) + 1) * 9.6
-    return (f'<text x="{x}" y="{y}">{escape(title)}</text>'
-            f'<path d="M{start} {y - 5}H{end}" fill="none" stroke="currentColor" stroke-width="1"/>')
+def render_fields(profile: dict, stats: dict, uptime: str, snapshot: datetime,
+                  mobile: bool) -> tuple[str, int]:
+    x, end = (25, 395) if mobile else (411, 953)
+    font_size = 17 if mobile else 16.5
+    line = 29 if mobile else 24
+    heading_height = line + 4
+    char_width = font_size * 0.6
+    output = [
+        f'<g font-size="{font_size}">',
+        f'<text class="muted" x="{x}" y="{44 if mobile else 42}" font-size="16">'
+        f'<tspan class="accent" font-weight="700">{escape(profile["header"])}</tspan>'
+        '<tspan class="value"> ~ % </tspan>whoami</text>',
+        f'<text class="name" x="{x}" y="86" font-size="{28 if mobile else 32}" '
+        f'font-weight="700" letter-spacing="-.045em">{escape(profile["name"])}</text>',
+        f'<text class="value" x="{x}" y="{121 if mobile else 118}" font-size="18" '
+        f'letter-spacing="-.025em">{escape(profile["subtitle"])}</text>',
+    ]
 
+    def add_field(key: str, value: str, y: int, left: int, right: int) -> int:
+        key_end = left + len(key) * char_width
+        value_start = right - len(value) * char_width
+        output.append(f'<text class="key" x="{left}" y="{y}">{escape(key)}</text>')
+        if value_start - key_end < char_width:
+            if not mobile or key_end > right or value_start < left:
+                raise ValueError(f"Field does not fit in the profile card: {key}")
+            y += line
+        elif value_start - key_end > 24:
+            output.append(f'<path class="dots" d="M{key_end + 12:.1f} {y - 3}H{value_start - 12:.1f}"/>')
+        output.append(f'<text class="value" x="{right}" y="{y}" text-anchor="end">'
+                      f'{escape(value)}</text>')
+        return y + line
 
-def desktop_fields(profile, stats, uptime, snapshot):
-    output = [section(profile["header"], 30)]
-    for index, item in enumerate(profile["fields"]):
-        y = 50 + index * 20
-        if item is None:
-            output.append(f'<text class="dots" x="390" y="{y}">.</text>')
-        else:
-            key, value = item
-            output.append(field(key, value.replace("{uptime}", uptime), y))
-    contact_y = 70 + len(profile["fields"]) * 20
-    if contact_y + len(profile["contact"]) * 20 >= 460:
-        raise ValueError("Profile content overlaps the statistics section")
-    output.append(section("- Contact", contact_y))
-    for index, (key, value) in enumerate(profile["contact"], 1):
-        output.append(field(key, value, contact_y + index * 20))
-    output.append(section("- GitHub Stats", 480))
-    repos, forks = f'{stats["repos"]:,}', f'{stats["forks"]:,}'
-    fork_markup = (f'{repos}<tspan class="ink"> {{</tspan><tspan class="key">Forks</tspan>'
-                   f'<tspan class="ink">: </tspan>{forks}<tspan class="ink">}}</tspan>')
-    output.extend([
-        field("Repos", f"{repos} {{Forks: {forks}}}", 500, end=710, value_markup=fork_markup),
-        field("Stars", f'{stats["stars"]:,}', 500, x=745),
-        field("Contributions.1y", f'{stats["contributions"]:,}', 520, end=710),
-        field("Followers", f'{stats["followers"]:,}', 520, x=745),
-        '<text x="724" y="500">|</text><text x="724" y="520">|</text>',
-        field("Snapshot", snapshot.strftime("%Y-%m-%d %H:%M UTC+8"), 540),
-    ])
-    return "\n".join(output)
-
-
-def mobile_fields(profile, stats, uptime, snapshot):
-    output = [section(profile["header"], 580, x=18, end=402)]
-    y = 600
-
-    def add_field(key, value):
-        nonlocal y
-        value = str(value)
-        if (len(key) + len(value) + 4) * 9.6 <= 384:
-            output.append(field(key, value, y, x=18, end=402))
-        else:
-            if len(value) * 9.6 > 364:
-                raise ValueError(f"Field does not fit in the mobile card: {key}")
-            output.append(field(key, "", y, x=18, end=402))
-            y += 20
-            output.append(f'<text class="value" x="402" y="{y}" text-anchor="end">{escape(value)}</text>')
-        y += 20
+    # On desktop, split the room above the fixed statistics block between sections.
+    y = 523 if mobile else 165
+    if mobile:
+        gap = 30
+    else:
+        rows = len(profile["fields"]) + len(profile["contact"])
+        gap = (453 - y - rows * line - heading_height) // 2
+        if gap < 0:
+            raise ValueError("Profile content overlaps the statistics section")
 
     for item in profile["fields"]:
         if item is None:
-            y += 20
+            y += line
         else:
-            key, value = item
-            add_field(key, value.replace("{uptime}", uptime))
-    y += 20
-    output.append(section("- Contact", y, x=18, end=402))
-    y += 20
+            y = add_field(*item, y, x, end)
+    output.append(section("Contact", y + gap, x, end))
+    y += gap + heading_height
     for key, value in profile["contact"]:
-        add_field(key, value)
-    y += 20
-    output.append(section("- GitHub Stats", y, x=18, end=402))
-    y += 20
-    for key, count in (("Repos", "repos"), ("Forks", "forks"), ("Stars", "stars"),
-                       ("Contributions.1y", "contributions"), ("Followers", "followers")):
-        add_field(key, f'{stats[count]:,}')
-    add_field("Snapshot", snapshot.strftime("%Y-%m-%d %H:%M UTC+8"))
-    return "\n".join(output), y
+        y = add_field(key, value, y, x, end)
+
+    output.append(section("GitHub", y + gap, x, end, snapshot.strftime("%Y-%m-%d %H:%M UTC+8")))
+    y += gap + heading_height
+    metric_rows = [
+        (("Repos", f'{stats["repos"]:,}'), ("Forks", f'{stats["forks"]:,}')),
+        (("Stars", f'{stats["stars"]:,}'), ("Followers", f'{stats["followers"]:,}')),
+        (("Contributions.1y", f'{stats["contributions"]:,}'), ("Uptime", uptime)),
+    ]
+    for left, right in metric_rows:
+        if mobile:
+            y = add_field(*left, y, x, end)
+            y = add_field(*right, y, x, end)
+        else:
+            add_field(*left, y, x, 683)
+            y = add_field(*right, y, 716, end)
+    height = y + 16 if mobile else 560
+    return "\n".join(output + ["</g>"]), height
 
 
 def render_card(profile: dict, avatar: dict, stats: dict, theme: str, mobile: bool = False) -> str:
@@ -226,27 +217,29 @@ def render_card(profile: dict, avatar: dict, stats: dict, theme: str, mobile: bo
     snapshot = datetime.fromisoformat(stats["as_of"].replace("Z", "+00:00")).astimezone(LOCAL_TIME)
     created = datetime.fromisoformat(stats["created_at"].replace("Z", "+00:00")).astimezone(LOCAL_TIME)
     uptime = account_age(created.date(), snapshot.date())
-    width, height = 985, 560
-    portrait = render_avatar(avatar, theme == "dark")
-    if mobile:
-        width = 420
-        fields, height = mobile_fields(profile, stats, uptime, snapshot)
-        portrait = f'<g transform="translate(12.5 0)">{portrait}</g>'
-    else:
-        fields = desktop_fields(profile, stats, uptime, snapshot)
+    fields, height = render_fields(profile, stats, uptime, snapshot, mobile)
+    width = 420 if mobile else 985
+    # Frame the original v3 glyph grid without changing its sampling or tonal mapping.
+    portrait_box = ('x="97" y="153" width="226" height="329"' if mobile else
+                    'x="25" y="25" width="350" height="510"')
     return "\n".join([
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}" role="img" aria-labelledby="title description" xml:space="preserve">',
-        f'<title id="title">{escape(profile.get("name", profile["username"]))} — GitHub profile</title>',
-        '<desc id="description">ASCII portrait with personal information and a public GitHub snapshot. '
+        f'<title id="title">{escape(profile["name"])} — GitHub profile</title>',
+        f'<desc id="description">{escape(profile["subtitle"])}. ASCII portrait and public GitHub snapshot. '
         'Uptime is the GitHub account age. Repos and Stars exclude forks; Forks is separate. '
         'Contributions.1y is the total displayed by the public GitHub calendar.</desc>',
-        '<style>text{font-family:Consolas,"Liberation Mono",monospace;'
-        f'white-space:pre}}.ink{{fill:{colors["ink"]}}}.key{{fill:{colors["key"]}}}'
-        f'.value{{fill:{colors["value"]}}}.dots{{fill:{colors["dots"]}}}</style>',
+        '<style>text{font-family:Consolas,"Liberation Mono",monospace;white-space:pre}'
+        '.details text{font-family:"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace}'
+        f'.key{{fill:{colors["key"]}}}.value{{fill:{colors["value"]}}}'
+        f'.accent{{fill:{colors["accent"]}}}.muted{{fill:{colors["muted"]}}}'
+        f'.rule{{stroke:{colors["rule"]}}}.dots{{stroke:{colors["dots"]};stroke-opacity:.53;'
+        'stroke-linecap:round;stroke-width:2.3;stroke-dasharray:0 8}</style>',
         f'<rect width="{width}" height="{height}" rx="15" fill="{colors["background"]}"/>',
-        portrait,
-        f'<g font-size="16" fill="{colors["ink"]}" color="{colors["ink"]}">{fields}</g></svg>\n',
+        f'<svg {portrait_box} viewBox="15 15 365 531">',
+        render_avatar(avatar, theme == "dark"),
+        '</svg>',
+        f'<g class="details" fill="{colors["ink"]}">{fields}</g></svg>\n',
     ])
 
 

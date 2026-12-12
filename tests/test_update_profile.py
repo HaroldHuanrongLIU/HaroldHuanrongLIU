@@ -13,14 +13,15 @@ from scripts import update_profile as profile
 
 NOW = datetime(2026, 11, 12, 14, 48, tzinfo=timezone.utc)
 ROOT = Path(__file__).resolve().parents[1]
+SVG = "{http://www.w3.org/2000/svg}"
 
 
 class ProfileTests(unittest.TestCase):
     def test_age_handles_calendar_boundaries(self):
         cases = [
-            (date(2021, 4, 23), date(2026, 11, 12), "5 years, 6 months, 20 days"),
-            (date(2024, 2, 29), date(2025, 2, 28), "1 year, 0 months, 0 days"),
-            (date(2025, 1, 31), date(2025, 3, 1), "0 years, 1 month, 1 day"),
+            (date(2021, 4, 23), date(2026, 11, 12), "5y 6m 20d"),
+            (date(2024, 2, 29), date(2025, 2, 28), "1y 0m 0d"),
+            (date(2025, 1, 31), date(2025, 3, 1), "0y 1m 1d"),
         ]
         for created, today, expected in cases:
             with self.subTest(created=created, today=today):
@@ -85,8 +86,9 @@ class ProfileTests(unittest.TestCase):
 
     def test_generated_cards_escape_text_and_include_zero_statistics(self):
         config = {
-            "username": "example", "header": "name<&>",
-            "fields": [["OS", "A & B <test>"], ["Uptime", "{uptime}"]],
+            "username": "example", "header": "name<&>", "name": "A & B",
+            "subtitle": "Research <lab>",
+            "fields": [["OS", "A & B <test>"]],
             "contact": [["Website", "example.com"]],
         }
         avatar = {"cols": 2, "rows": 1, "rgb": [0, 0, 0, 255, 255, 255]}
@@ -96,31 +98,54 @@ class ProfileTests(unittest.TestCase):
             with self.subTest(theme=theme):
                 card = profile.render_card(config, avatar, stats, theme)
                 tree = ET.fromstring(card)
-                texts = " ".join(tree.itertext())
-                self.assertIn("name<&>", texts)
+                texts = ["".join(node.itertext()) for node in tree.iter(SVG + "text")]
+                self.assertIn("name<&> ~ % whoami", texts)
+                self.assertIn("A & B", texts)
+                self.assertIn("Research <lab>", texts)
                 self.assertIn("A & B <test>", texts)
-                self.assertIn("5 years, 6 months, 20 days", texts)
+                self.assertIn("5y 6m 20d", texts)
                 self.assertIn("2026-11-12 22:48 UTC+8", texts)
-                values = ["".join(node.itertext()) for node in tree.findall(
-                    ".//s:text[@class='value']", {"s": "http://www.w3.org/2000/svg"})]
-                self.assertEqual(values.count("0"), 3)
-                self.assertIn("0 {Forks: 0}", values)
+                self.assertEqual(texts.count("0"), 5)
+                self.assertIn("Forks", texts)
                 self.assertEqual(tree.get("viewBox"), "0 0 985 560")
                 self.assertNotIn("<script", card)
 
-    def test_mobile_card_preserves_content_with_readable_intrinsic_width(self):
+    def test_identity_fields_and_statistics_across_layouts(self):
         config = json.loads((ROOT / "profile.json").read_text())
         avatar = json.loads((ROOT / "assets/avatar.json").read_text())
         stats = {"created_at": "2021-04-23T04:18:05Z", "as_of": NOW.isoformat(),
                  "repos": 7, "forks": 356, "stars": 5, "followers": 19, "contributions": 2741}
+        for mobile in (False, True):
+            with self.subTest(mobile=mobile):
+                card = profile.render_card(config, avatar, stats, "dark", mobile=mobile)
+                tree = ET.fromstring(card)
+                self.assertEqual(tree.get("viewBox"), "0 0 420 1100" if mobile else "0 0 985 560")
+                self.assertIsNone(tree.find(".//" + SVG + "script"))
+                positions = [("".join(node.itertext()), float(node.attrib["y"]))
+                             for node in tree.iter(SVG + "text")]
+                rows = dict(positions)
+                self.assertLess(rows[config["header"] + " ~ % whoami"], rows[config["name"]])
+                self.assertLess(rows[config["name"]], rows[config["subtitle"]])
+                self.assertLess(rows[config["subtitle"]], rows["OS"])
+                for key, value in [("Programming", "GPT"), ("Markup", "LaTeX, Markdown, HTML"),
+                                   ("Spoken", "ENG"), *config["contact"],
+                                   ("GitHub", "2026-11-12 22:48 UTC+8"), ("Repos", "7"),
+                                   ("Forks", "356"), ("Stars", "5"), ("Followers", "19"),
+                                   ("Contributions.1y", "2,741"), ("Uptime", "5y 6m 20d")]:
+                    # GitHub appears both as a contact label and a section heading.
+                    self.assertIn((key, rows[value]), positions)
+                self.assertEqual(rows["Repos"] == rows["Forks"], not mobile)
+
+    def test_long_mobile_value_wraps_before_the_next_row(self):
+        config = json.loads((ROOT / "profile.json").read_text())
+        config["fields"] = [["Long label", "A value spanning the next line"], ["IDE", "Editor"]]
+        avatar = json.loads((ROOT / "assets/avatar.json").read_text())
+        stats = json.loads((ROOT / "assets/github-stats.json").read_text())
         card = profile.render_card(config, avatar, stats, "dark", mobile=True)
         tree = ET.fromstring(card)
-        self.assertEqual(tree.get("width"), "420")
-        self.assertGreater(int(tree.get("height")), 900)
-        text = " ".join(tree.itertext())
-        for expected in ("GPT", "ENG", "LaTeX, Markdown, HTML", "2,741", "356"):
-            self.assertIn(expected, text)
-        self.assertNotIn("script", [element.tag for element in tree.iter()])
+        rows = {node.text: float(node.attrib["y"]) for node in tree.iter(SVG + "text")}
+        self.assertLess(rows["Long label"], rows["A value spanning the next line"])
+        self.assertLess(rows["A value spanning the next line"], rows["IDE"])
 
 
 if __name__ == "__main__":

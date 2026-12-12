@@ -1,6 +1,8 @@
 # Maintaining the profile
 
-Edit `profile.json` for personal fields. Blank entries separate groups. The ASCII portrait is the approved v3 sampling of the account's GitHub avatar, stored in `assets/avatar.json`; routine refreshes never replace it.
+Edit `profile.json` for personal details. The `whoami` prompt uses `header`, followed by `name` and `subtitle`. The subtitle combines the former Host and Kernel fields. Keep the remaining rows in `fields` and the links in `contact`. A `null` entry in `fields` adds a blank line. The renderer now places Uptime in the GitHub section automatically, so omit the old `{uptime}` row.
+
+The desktop card places the ASCII portrait beside the text. The mobile card shows the identity above a smaller, centered portrait. Both use the same approved v3 samples from `assets/avatar.json`. Routine refreshes preserve them.
 
 Generate using Python 3.9 or newer, with no third-party packages:
 
@@ -21,12 +23,12 @@ The source inputs are `profile.json`, `assets/avatar.json`, and live GitHub data
 
 ## Statistics
 
-- **Uptime:** calendar age of the GitHub account, calculated in Asia/Shanghai; month-end anniversaries clamp to the last day of the month.
+- **Uptime** shows the calendar age of the GitHub account in years, months and days (e.g. `5y 6m 20d`). Calculations use Asia/Shanghai and clamp month-end anniversaries to the last day of the month.
 - **Repos:** owned public non-Fork repositories, including archived repositories.
 - **Forks:** owned public Fork repositories, shown separately.
 - **Stars:** stars received by the non-Fork repositories only, not repositories this account has starred.
 - **Contributions.1y:** the total displayed by the anonymous public GitHub contribution calendar. This can include anonymized private contribution counts if the account owner chooses to publish them. It is not a lifetime commit count.
-- **Snapshot:** the collection time in UTC+8. README image caches can delay its appearance.
+- The **timestamp** beside the GitHub heading shows the collection time in UTC+8. README image caches can delay its appearance.
 
 The account and repository counts use the [public REST API](https://docs.github.com/en/rest/repos/repos#list-repositories-for-a-user), including every repository page. The contribution total is read from the public `https://github.com/users/HaroldHuanrongLIU/contributions` heading. That HTML is not a versioned API: if GitHub changes it, the job fails visibly and retains the previous published assets, rather than substituting zero.
 
